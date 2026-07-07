@@ -5,6 +5,8 @@ import io
 import re
 import os
 import datetime
+import pandas as pd
+import zipfile
 
 # Configuração estável do painel principal
 st.set_page_config(page_title="Sistema Pro - Licitações", layout="wide")
@@ -14,12 +16,18 @@ ARQUIVO_CERTIDOES = "dados_certidoes.csv"
 ARQUIVO_CONTRATOS = "dados_contratos.csv"
 
 def carregar_dados(arquivo, colunas):
-    import pandas as pd
     if os.path.exists(arquivo):
-        df = pd.read_csv(arquivo)
-        if 'Vencimento' in df.columns:
-            df['Vencimento'] = pd.to_datetime(df['Vencimento']).dt.date
-        return df
+        try:
+            df = pd.read_csv(arquivo)
+            if 'Vencimento' in df.columns:
+                df['Vencimento'] = pd.to_datetime(df['Vencimento']).dt.date
+            # Garante que colunas esperadas existam mesmo se o arquivo for antigo
+            for col in colunas:
+                if col not in df.columns:
+                    df[col] = None
+            return df
+        except Exception:
+            return pd.DataFrame(columns=colunas)
     return pd.DataFrame(columns=colunas)
 
 def salvar_dados(df, arquivo):
@@ -53,7 +61,7 @@ def buscar_nome_no_texto(texto):
             nome = resultado.group(1).strip()
             # Remove traços ou termos como "CPF:" que às vezes vêm na mesma linha do BB
             nome = re.split(r'(?:CPF:|CNPJ:|AGÊNCIA:|CONTA:)', nome, flags=re.IGNORECASE)[0].strip()
-            # Limpa caracteres proibidos por arquivos do Windows
+            # Limpa caracteres proibidos por arquivos de sistemas operacionais
             nome_limpo = re.sub(r'[\\/*?:"<>|]', "", nome)
             if len(nome_limpo) > 2:
                 return nome_limpo[:50].strip().upper()
@@ -82,7 +90,6 @@ if opcao_menu == "Separador de Comprovantes":
         pdf_bytes = uploaded_file.read()
         
         if st.button("Processar e Separar Comprovantes"):
-            import zipfile
             zip_buffer = io.BytesIO()
             nomes_contagem = {}
             
@@ -144,7 +151,6 @@ if opcao_menu == "Separador de Comprovantes":
             )
 
 elif opcao_menu == "Controle de Certidões":
-    import pandas as pd
     st.title("📋 Painel de Controle de Certidões")
     st.write("Monitore os prazos de validade e guarde os links das certidões obrigatórias.")
     
@@ -171,42 +177,47 @@ elif opcao_menu == "Controle de Certidões":
         hoje = datetime.date.today()
         for idx, row in df_cert.iterrows():
             vencimento = row["Vencimento"]
-            status = "🔴 VENCIDA" if vencimento < hoje else (f"🟡 ATENÇÃO ({(vencimento - hoje).days} dias)" if (vencimento - hoje).days <= 10 else "🟢 EM DIA")
-            lista_exibicao.append({"Status": status, "Nome da Certidão": row["Nome"], "Link de Acesso": row["Link"], "Data de Vencimento": vencimento.strftime("%d/%m/%Y")})
+            if isinstance(vencimento, str):
+                vencimento = datetime.datetime.strptime(vencimento, "%Y-%m-%d").date()
+                
+            dias_restantes = (vencimento - hoje).days
+            if dias_restantes < 0:
+                status = "🔴 VENCIDA"
+            elif dias_restantes <= 10:
+                status = f"🟡 ATENÇÃO ({dias_restantes} dias)"
+            else:
+                status = "🟢 EM DIA"
+                
+            lista_exibicao.append({
+                "Status": status, 
+                "Nome da Certidão": row["Nome"], 
+                "Link de Acesso": row["Link"], 
+                "Data de Vencimento": vencimento.strftime("%d/%m/%Y")
+            })
         st.dataframe(pd.DataFrame(lista_exibicao), use_container_width=True)
         
         if st.button("⚠️ Apagar Todas as Certidões"):
             st.session_state.certidoes = pd.DataFrame(columns=["Nome", "Link", "Vencimento"])
-            if os.path.exists(ARQUIVO_CERTIDOES): os.remove(ARQUIVO_CERTIDOES)
+            salvar_dados(st.session_state.certidoes, ARQUIVO_CERTIDOES)
+            st.success("Banco de certidões limpo!")
             st.rerun()
     else:
-        st.info("Nenhuma certidão cadastrada.")
+        st.info("Nenhuma certidão cadastrada até o momento.")
 
-else:
-    import pandas as pd
-    st.title("🏙️ Monitoramento de Cidades Ganhas & Atas")
-    st.write("Lembrete diário para checar os Diários Oficiais das praças arrematadas.")
+elif opcao_menu == "Cidades Ganhas (Contratos)":
+    st.title("🏛️ Controle de Cidades Ganhas & Contratos")
+    st.write("Gerencie os contratos ativos, licitações homologadas e o status de execução por município.")
     
-    st.write("### ➕ Registrar Novo Contrato / Localidade")
-    cidade = st.text_input("Município / Estado / Órgão Público")
-    num_contrato = st.text_input("Identificação do Contrato ou Ata")
-    modalidade = st.selectbox("Modalidade", ["Concorrência Eletrônica", "Pregão Eletrônico", "Dispensa de Licitação", "Concorrência", "Pregão Presencial"])
-    status_contrato = st.selectbox("Situação", ["Ativo", "Encerrado"])
-    
-    if st.button("Salvar Registro Licitatório"):
-        if cidade:
-            novo_contrato = pd.DataFrame([{"Cidade": cidade, "Contrato": num_contrato, "Modalidade": modalidade, "Status": status_contrato}])
-            st.session_state.contratos = pd.concat([st.session_state.contratos, novo_contrato], ignore_index=True)
-            salvar_dados(st.session_state.contratos, ARQUIVO_CONTRATOS)
-            st.success("Contrato registrado!")
-            st.rerun()
-        else:
-            st.error("Digite o nome da cidade.")
+    st.write("### ➕ Cadastrar Novo Contrato/Cidade")
+    col1, col2 = st.columns(2)
+    with col1:
+        cidade_nome = st.text_input("Cidade / Município")
+        contrato_num = st.text_input("Número do Contrato / Ano")
+    with col2:
+        modalidade_licitacao = st.selectbox("Modalidade", ["Pregão Eletrônico", "Concorrência", "Dispensa", "Inexigibilidade", "Tomada de Preços"])
+        status_contrato = st.selectbox("Status Atual", ["Execução Ativa", "Suspenso", "Finalizado", "Aguardando Assinatura"])
         
-    st.write("---")
-    st.write("### 📋 Relatório de Verificação de Diários Oficiais")
-    df_cont = st.session_state.contratos
-    if not df_cont.empty:
-        lista_contratos_visuais = []
-        for idx, row in df_cont.iterrows():
-            alerta_diario = f"👀 Checar Diário Oficial de {row['Cidade']}" if row["Status"] == "Ativo" else "✅ Finalizado"
+    if st.button("Salvar Contrato no Banco"):
+        if cidade_nome and contrato_num:
+            novo_contrato = pd.DataFrame([{
+                "Cidade": cidade_nome.upper(), 
