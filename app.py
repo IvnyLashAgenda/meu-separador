@@ -173,51 +173,39 @@ elif opcao_menu == "Controle de Certidões":
     st.write("### 🔍 Certidões Monitoradas")
     df_cert = st.session_state.certidoes
     if not df_cert.empty:
-        lista_exibicao = []
-        hoje = datetime.date.today()
-        for idx, row in df_cert.iterrows():
-            vencimento = row["Vencimento"]
-            if isinstance(vencimento, str):
-                vencimento = datetime.datetime.strptime(vencimento, "%Y-%m-%d").date()
-                
-            dias_restantes = (vencimento - hoje).days
-            if dias_restantes < 0:
-                status = "🔴 VENCIDA"
-            elif dias_restantes <= 10:
-                status = f"🟡 ATENÇÃO ({dias_restantes} dias)"
-            else:
-                status = "🟢 EM DIA"
-                
-            lista_exibicao.append({
-                "Status": status, 
-                "Nome da Certidão": row["Nome"], 
-                "Link de Acesso": row["Link"], 
-                "Data de Vencimento": vencimento.strftime("%d/%m/%Y")
-            })
-        st.dataframe(pd.DataFrame(lista_exibicao), use_container_width=True)
-        
-        if st.button("⚠️ Apagar Todas as Certidões"):
-            st.session_state.certidoes = pd.DataFrame(columns=["Nome", "Link", "Vencimento"])
-            salvar_dados(st.session_state.certidoes, ARQUIVO_CERTIDOES)
-            st.success("Banco de certidões limpo!")
-            st.rerun()
+        st.dataframe(df_cert, use_container_width=True)
     else:
-        st.info("Nenhuma certidão cadastrada até o momento.")
+        st.info("Nenhuma certidão cadastrada ainda.")
 
 elif opcao_menu == "Cidades Ganhas (Contratos)":
-    st.title("🏛️ Controle de Cidades Ganhas & Contratos")
-    st.write("Gerencie os contratos ativos, licitações homologadas e o status de execução por município.")
+    st.title("🏙️ Cidades Ganhas & Gestão de Contratos")
+    st.write("Gerencie os contratos ativos por município e modalidades licitatórias.")
     
-    st.write("### ➕ Cadastrar Novo Contrato/Cidade")
-    col1, col2 = st.columns(2)
-    with col1:
-        cidade_nome = st.text_input("Cidade / Município")
-        contrato_num = st.text_input("Número do Contrato / Ano")
-    with col2:
-        modalidade_licitacao = st.selectbox("Modalidade", ["Pregão Eletrônico", "Concorrência", "Dispensa", "Inexigibilidade", "Tomada de Preços"])
-        status_contrato = st.selectbox("Status Atual", ["Execução Ativa", "Suspenso", "Finalizado", "Aguardando Assinatura"])
-        
-    if st.button("Salvar Contrato no Banco"):
-        if cidade_nome and contrato_num:
+    st.write("### ➕ Adicionar Novo Contrato")
+    cidade_contrato = st.text_input("Cidade")
+    num_contrato = st.text_input("Número do Contrato")
+    modalidade_contrato = st.selectbox("Modalidade", ["Pregão Eletrônico", "Dispensa", "Concorrência", "Inexigibilidade"])
+    status_contrato = st.selectbox("Status Atual", ["Ativo", "Em Execução", "Finalizado", "Suspenso"])
+    
+    if st.button("Salvar Contrato"):
+        if cidade_contrato and num_contrato:
             novo_contrato = pd.DataFrame([{
-                "Cidade": cidade_nome.upper(), 
+                "Cidade": cidade_contrato,
+                "Contrato": num_contrato,
+                "Modalidade": modalidade_contrato,
+                "Status": status_contracto if 'status_contracto' in locals() else status_contrato
+            }])
+            st.session_state.contratos = pd.concat([st.session_state.contratos, novo_contrato], ignore_index=True)
+            salvar_dados(st.session_state.contratos, ARQUIVO_CONTRATOS)
+            st.success("Contrato cadastrado com sucesso!")
+            st.rerun()
+        else:
+            st.error("Preencha os campos obrigatórios (Cidade e Contrato).")
+            
+    st.write("---")
+    st.write("### 📊 Contratos Cadastrados")
+    df_contratos = st.session_state.contratos
+    if not df_contratos.empty:
+        st.dataframe(df_contratos, use_container_width=True)
+    else:
+        st.info("Nenhum contrato cadastrado ainda.")
