@@ -21,7 +21,6 @@ def carregar_dados(arquivo, colunas):
             df = pd.read_csv(arquivo)
             if 'Vencimento' in df.columns:
                 df['Vencimento'] = pd.to_datetime(df['Vencimento']).dt.date
-            # Garante que colunas esperadas existam mesmo se o arquivo for antigo
             for col in colunas:
                 if col not in df.columns:
                     df[col] = None
@@ -44,7 +43,6 @@ def buscar_nome_no_texto(texto):
     if not texto:
         return None
         
-    # Padrões específicos para capturar o nome do favorecido
     padroes = [
         r"Favorecido:\s*([^\n]+)",
         r"Nome do favorecido:\s*([^\n]+)",
@@ -59,9 +57,7 @@ def buscar_nome_no_texto(texto):
         resultado = re.search(padrao, texto, re.IGNORECASE)
         if resultado:
             nome = resultado.group(1).strip()
-            # Remove traços ou termos como "CPF:" que às vezes vêm na mesma linha do BB
             nome = re.split(r'(?:CPF:|CNPJ:|AGÊNCIA:|CONTA:)', nome, flags=re.IGNORECASE)[0].strip()
-            # Limpa caracteres proibidos por arquivos de sistemas operacionais
             nome_limpo = re.sub(r'[\\/*?:"<>|]', "", nome)
             if len(nome_limpo) > 2:
                 return nome_limpo[:50].strip().upper()
@@ -94,24 +90,20 @@ if opcao_menu == "Separador de Comprovantes":
             nomes_contagem = {}
             
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                # pdfplumber abre o arquivo com motor de extração de tabelas ocultas do BB
                 with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf_leitor_texto:
                     pdf_recortador = PdfReader(io.BytesIO(pdf_bytes))
                     total_paginas = len(pdf_leitor_texto.pages)
                     barra_progresso = st.progress(0)
                     
                     for i in range(total_paginas):
-                        # Método de leitura avançada por tabelas e texto estruturado
                         pagina_plumber = pdf_leitor_texto.pages[i]
                         pagina_texto = pagina_plumber.extract_text(layout=True) or ""
                         
-                        # Se falhar o layout normal, tenta ler extraindo palavras soltas posicionado por linhas
                         if len(pagina_texto.strip()) < 5:
                             pagina_texto = pagina_plumber.extract_text() or ""
                             
                         nome_favorecido = buscar_nome_no_texto(pagina_texto)
                         
-                        # Fallback de segurança usando o leitor secundário pypdf
                         if not nome_favorecido:
                             try:
                                 txt_pypdf = pdf_recortador.pages[i].extract_text() or ""
@@ -119,11 +111,9 @@ if opcao_menu == "Separador de Comprovantes":
                             except:
                                 pass
                         
-                        # Se mesmo assim não achar o nome (ex: página em branco), dá o nome padrão da página
                         if not nome_favorecido:
                             nome_favorecido = f"FAVORECIDO_NAO_DETECTADO_PAG_{i+1}"
                         
-                        # Evita arquivos com o mesmo nome se sobrescreverem
                         if nome_favorecido in nomes_contagem:
                             nomes_contagem[nome_favorecido] += 1
                             nome_arquivo = f"{nome_favorecido} {nomes_contagem[nome_favorecido]}.pdf"
@@ -131,7 +121,6 @@ if opcao_menu == "Separador de Comprovantes":
                             nomes_contagem[nome_favorecido] = 1
                             nome_arquivo = f"{nome_favorecido}.pdf"
                         
-                        # Recorta a página e joga no ZIP
                         escritor = PdfWriter()
                         escritor.add_page(pdf_recortador.pages[i])
                         
@@ -152,7 +141,7 @@ if opcao_menu == "Separador de Comprovantes":
 
 elif opcao_menu == "Controle de Certidões":
     st.title("📋 Painel de Controle de Certidões")
-    st.write("Monitore os prazos de validade e guarde os links das certidões obrigatórias.")
+    st.write("Monitore os prazos de validade das certidões obrigatórias.")
     
     st.write("### ➕ Cadastrar Nova Certidão")
     nome_cert = st.text_input("Nome / Órgão Emissor")
@@ -171,15 +160,14 @@ elif opcao_menu == "Controle de Certidões":
         
     st.write("---")
     st.write("### 🔍 Certidões Monitoradas")
-    df_cert = st.session_state.certidoes
-    if not df_cert.empty:
-        st.dataframe(df_cert, use_container_width=True)
+    if not st.session_state.certidoes.empty:
+        st.dataframe(st.session_state.certidoes, use_container_width=True)
     else:
         st.info("Nenhuma certidão cadastrada ainda.")
 
 elif opcao_menu == "Cidades Ganhas (Contratos)":
     st.title("🏙️ Cidades Ganhas & Gestão de Contratos")
-    st.write("Gerencie os contratos ativos por município e modalidades licitatórias.")
+    st.write("Gerencie os contratos ativos por município.")
     
     st.write("### ➕ Adicionar Novo Contrato")
     cidade_contrato = st.text_input("Cidade")
@@ -189,12 +177,10 @@ elif opcao_menu == "Cidades Ganhas (Contratos)":
     
     if st.button("Salvar Contrato"):
         if cidade_contrato and num_contrato:
-            novo_contrato = pd.DataFrame([{
-                "Cidade": cidade_contrato,
-                "Contrato": num_contrato,
-                "Modalidade": modalidade_contrato,
-                "Status": status_contracto if 'status_contracto' in locals() else status_contrato
-            }])
+            # Dicionário em linha única para eliminar qualquer chance de erro de fechamento de chaves
+            dados_novos = {"Cidade": cidade_contrato, "Contrato": num_contrato, "Modalidade": modalidade_contrato, "Status": status_contrato}
+            novo_contrato = pd.DataFrame([dados_novos])
+            
             st.session_state.contratos = pd.concat([st.session_state.contratos, novo_contrato], ignore_index=True)
             salvar_dados(st.session_state.contratos, ARQUIVO_CONTRATOS)
             st.success("Contrato cadastrado com sucesso!")
@@ -204,8 +190,7 @@ elif opcao_menu == "Cidades Ganhas (Contratos)":
             
     st.write("---")
     st.write("### 📊 Contratos Cadastrados")
-    df_contratos = st.session_state.contratos
-    if not df_contratos.empty:
-        st.dataframe(df_contratos, use_container_width=True)
+    if not st.session_state.contratos.empty:
+        st.dataframe(st.session_state.contratos, use_container_width=True)
     else:
         st.info("Nenhum contrato cadastrado ainda.")
