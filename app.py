@@ -57,7 +57,10 @@ def buscar_nome_no_texto(texto):
         resultado = re.search(padrao, texto, re.IGNORECASE)
         if resultado:
             nome = resultado.group(1).strip()
-            nome = re.split(r'(?:CPF:|CNPJ:|AGÊNCIA:|CONTA:)', nome, flags=re.IGNORECASE)[0].strip()
+            # CORREÇÃO CRÍTICA AQUI: .strip() aplicado na string recortada, não na lista do split
+            partes = re.split(r'(?:CPF:|CNPJ:|AGÊNCIA:|CONTA:)', nome, flags=re.IGNORECASE)
+            nome = partes[0].strip()
+            
             nome_limpo = re.sub(r'[\\/*?:"<>|]', "", nome)
             if len(nome_limpo) > 2:
                 return nome_limpo[:50].strip().upper()
@@ -72,7 +75,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 5.3 • BB Otimizado")
+    st.caption("Versão 5.5 • Estabilizada")
 
 # --- CONTEÚDO DINÂMICO ---
 
@@ -177,9 +180,9 @@ elif opcao_menu == "Cidades Ganhas (Contratos)":
     
     if st.button("Salvar Contrato"):
         if cidade_contrato and num_contrato:
-            # Dicionário em linha única para eliminar qualquer chance de erro de fechamento de chaves
-            dados_novos = {"Cidade": cidade_contrato, "Contrato": num_contrato, "Modalidade": modalidade_contrato, "Status": status_contrato}
-            novo_contrato = pd.DataFrame([dados_novos])
+            # Estrutura simplificada sem chaves aninhadas na declaração direta
+            novo_contrato = pd.DataFrame(columns=["Cidade", "Contrato", "Modalidade", "Status"])
+            novo_contrato.loc[0] = [cidade_contrato, num_contrato, modalidade_contrato, status_contrato]
             
             st.session_state.contratos = pd.concat([st.session_state.contratos, novo_contrato], ignore_index=True)
             salvar_dados(st.session_state.contratos, ARQUIVO_CONTRATOS)
