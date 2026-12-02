@@ -150,7 +150,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 5.8 • Cliente (BB)")
+    st.caption("Versão 5.9 • Diagnóstico")
 
 # --- CONTEÚDO DINÂMICO ---
 
@@ -198,7 +198,7 @@ if opcao_menu == "Separador de Comprovantes":
                         
                         # DEPURAÇÃO: guarda o texto lido das páginas não detectadas
                         if not nome_favorecido:
-                            falhas.append((i + 1, pagina_texto))
+                            falhas.append((i + 1, pagina_texto, len(pagina_plumber.images), len(pagina_plumber.chars)))
                             nome_favorecido = f"FAVORECIDO_NAO_DETECTADO_PAG_{i+1}"
                         
                         if nome_favorecido in nomes_contagem:
@@ -238,12 +238,15 @@ if opcao_menu == "Separador de Comprovantes":
                 f"⚠️ {len(falhas_salvas)} página(s) sem nome detectado. "
                 "Abra cada uma abaixo e copie o texto para ajustar o sistema."
             )
-            for pag, txt in falhas_salvas:
+            for pag, txt, n_img, n_chars in falhas_salvas:
                 with st.expander(f"Texto lido na página {pag}"):
+                    st.write(f"Caracteres de texto na página: **{n_chars}** | Imagens na página: **{n_img}**")
+                    if n_chars == 0:
+                        st.error("Esta página NÃO tem texto: é uma imagem. Seria preciso OCR.")
                     if txt.strip():
                         st.code(txt, language=None)
-                    else:
-                        st.write("Nenhum texto nesta página (provavelmente é imagem/escaneada).")
+                        st.caption("Texto bruto (repr), para ver caracteres escondidos:")
+                        st.code(repr(txt[:600]), language=None)
 
 elif opcao_menu == "Controle de Certidões":
     st.title("📋 Painel de Controle de Certidões")
