@@ -150,7 +150,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 5.6 • Estabilizada")
+    st.caption("Versão 5.8 • Cliente (BB)")
 
 # --- CONTEÚDO DINÂMICO ---
 
@@ -166,6 +166,7 @@ if opcao_menu == "Separador de Comprovantes":
         if st.button("Processar e Separar Comprovantes"):
             zip_buffer = io.BytesIO()
             nomes_contagem = {}
+            falhas = []
             
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
                 with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf_leitor_texto:
@@ -180,21 +181,24 @@ if opcao_menu == "Separador de Comprovantes":
                         if len(pagina_texto.strip()) < 5:
                             pagina_texto = pagina_plumber.extract_text() or ""
                             
-                        # TROCA 1: agora usa a função universal (Bradesco + BB)
                         nome_favorecido = buscar_nome_universal(pagina_texto)
                         
                         if not nome_favorecido:
                             try:
+                                nome_favorecido = buscar_nome_universal(pagina_plumber.extract_text() or "")
+                            except Exception:
+                                pass
+                        
+                        if not nome_favorecido:
+                            try:
                                 txt_pypdf = pdf_recortador.pages[i].extract_text() or ""
-                                # TROCA 2: mesma função universal
                                 nome_favorecido = buscar_nome_universal(txt_pypdf)
                             except:
                                 pass
                         
-                        # DEPURAÇÃO: mostra o texto lido quando não detecta o nome
+                        # DEPURAÇÃO: guarda o texto lido das páginas não detectadas
                         if not nome_favorecido:
-                            with st.expander(f"Texto lido na página {i+1} (não detectado)"):
-                                st.text(pagina_texto)
+                            falhas.append((i + 1, pagina_texto))
                             nome_favorecido = f"FAVORECIDO_NAO_DETECTADO_PAG_{i+1}"
                         
                         if nome_favorecido in nomes_contagem:
@@ -213,14 +217,33 @@ if opcao_menu == "Separador de Comprovantes":
                         
                         zip_file.writestr(nome_arquivo, pdf_pagina_buffer.read())
                         barra_progresso.progress((i + 1) / total_paginas)
-                        
-            st.success("🎉 Todos os comprovantes foram processados!")
-            st.download_button(
-                label="📥 Baixar Comprovantes Separados (.ZIP)",
-                data=zip_buffer.getvalue(),
-                file_name="comprovantes_organizados.zip",
-                mime="application/zip"
+            
+            # guarda o resultado para continuar na tela depois do download
+            st.session_state.resultado_zip = zip_buffer.getvalue()
+            st.session_state.falhas = falhas
+
+    # RESULTADO (fica visível mesmo depois de clicar em baixar)
+    if st.session_state.get("resultado_zip"):
+        st.success("🎉 Todos os comprovantes foram processados!")
+        st.download_button(
+            label="📥 Baixar Comprovantes Separados (.ZIP)",
+            data=st.session_state.resultado_zip,
+            file_name="comprovantes_organizados.zip",
+            mime="application/zip"
+        )
+        
+        falhas_salvas = st.session_state.get("falhas", [])
+        if falhas_salvas:
+            st.warning(
+                f"⚠️ {len(falhas_salvas)} página(s) sem nome detectado. "
+                "Abra cada uma abaixo e copie o texto para ajustar o sistema."
             )
+            for pag, txt in falhas_salvas:
+                with st.expander(f"Texto lido na página {pag}"):
+                    if txt.strip():
+                        st.code(txt, language=None)
+                    else:
+                        st.write("Nenhum texto nesta página (provavelmente é imagem/escaneada).")
 
 elif opcao_menu == "Controle de Certidões":
     st.title("📋 Painel de Controle de Certidões")
