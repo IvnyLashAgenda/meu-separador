@@ -39,6 +39,7 @@ if 'contratos' not in st.session_state:
     st.session_state.contratos = carregar_dados(ARQUIVO_CONTRATOS, ["Cidade", "Contrato", "Modalidade", "Status"])
 
 # --- COGNIÇÃO AVANÇADA PARA COMPROVANTES DO BANCO DO BRASIL E BRADESCO ---
+# (FUNÇÃO ORIGINAL - USADA PELO BRADESCO - NÃO ALTERADA)
 def buscar_nome_no_texto(texto):
     if not texto:
         return None
@@ -61,10 +62,72 @@ def buscar_nome_no_texto(texto):
             partes = re.split(r'(?:CPF:|CNPJ:|AGÊNCIA:|CONTA:)', nome, flags=re.IGNORECASE)
             nome = partes[0].strip()
             
-            nome_limpo = re.sub(r'[\\/*?:"<>|]', "", nome)
+            nome_limpo = re.sub(r'[\\/*?:"<>|]', "", nome).strip()
             if len(nome_limpo) > 2:
                 return nome_limpo[:50].strip().upper()
     return None
+
+
+# --- NOVAS FUNÇÕES PARA O BANCO DO BRASIL ---
+def _limpar_nome_bb(nome):
+    # corta quando começa outro campo ou quando há 2+ espaços (colunas)
+    nome = re.split(
+        r'\s{2,}|\b(?:CPF|CNPJ|AGÊNCIA|AGENCIA|CONTA|BANCO|VALOR|DATA|CHAVE|INSTITUIÇÃO)\b',
+        nome, flags=re.IGNORECASE
+    )[0]
+    nome = re.sub(r'[\\/*?:"<>|]', "", nome).strip(" :-")
+    return nome[:50].strip().upper() if len(nome) > 2 else None
+
+
+def buscar_nome_bb(texto):
+    if not texto:
+        return None
+
+    # 1) Rótulo direto "Nome do favorecido"
+    m = re.search(r"Nome\s+do\s+favorecido[ \t]*:?[ \t]*([^\n]+)", texto, re.IGNORECASE)
+    if m:
+        nome = _limpar_nome_bb(m.group(1))
+        if nome:
+            return nome
+
+    # 2) "Nome:" que aparece depois do cabeçalho Favorecido/Recebedor/Beneficiário
+    cabecalho = None
+    for m in re.finditer(r"(favorecido|benefici[áa]rio|recebedor|destinat[áa]rio)",
+                         texto, re.IGNORECASE):
+        cabecalho = m
+    if cabecalho:
+        m = re.search(r"Nome[ \t]*:?[ \t]*([^\n]+)", texto[cabecalho.end():], re.IGNORECASE)
+        if m:
+            nome = _limpar_nome_bb(m.group(1))
+            if nome:
+                return nome
+
+    # 3) Vários "Nome:" na página: o primeiro é o pagador, o último é o favorecido
+    nomes = re.findall(r"\bNome[ \t]*:[ \t]*([^\n]+)", texto, re.IGNORECASE)
+    if len(nomes) >= 2:
+        return _limpar_nome_bb(nomes[-1])
+    if len(nomes) == 1:
+        return _limpar_nome_bb(nomes[0])
+
+    return None
+
+
+def buscar_nome_universal(texto):
+    if not texto:
+        return None
+    cabecalho = texto[:400].lower()
+
+    # Bradesco: usa exatamente a função original
+    if "bradesco" in cabecalho:
+        return buscar_nome_no_texto(texto)
+
+    # Banco do Brasil: usa a função nova, com a original como reserva
+    if "banco do brasil" in cabecalho or "bb.com.br" in cabecalho:
+        return buscar_nome_bb(texto) or buscar_nome_no_texto(texto)
+
+    # Banco não identificado: tenta a original e, se falhar, a do BB
+    return buscar_nome_no_texto(texto) or buscar_nome_bb(texto)
+
 
 # --- BARRA LATERAL NATIVA DE NAVEGAÇÃO ---
 with st.sidebar:
@@ -75,7 +138,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 5.5 • Estabilizada")
+    st.caption("Versão 5.6 • Estabilizada")
 
 # --- CONTEÚDO DINÂMICO ---
 
@@ -105,16 +168,21 @@ if opcao_menu == "Separador de Comprovantes":
                         if len(pagina_texto.strip()) < 5:
                             pagina_texto = pagina_plumber.extract_text() or ""
                             
-                        nome_favorecido = buscar_nome_no_texto(pagina_texto)
+                        # TROCA 1: agora usa a função universal (Bradesco + BB)
+                        nome_favorecido = buscar_nome_universal(pagina_texto)
                         
                         if not nome_favorecido:
                             try:
                                 txt_pypdf = pdf_recortador.pages[i].extract_text() or ""
-                                nome_favorecido = buscar_nome_no_texto(txt_pypdf)
+                                # TROCA 2: mesma função universal
+                                nome_favorecido = buscar_nome_universal(txt_pypdf)
                             except:
                                 pass
                         
+                        # DEPURAÇÃO: mostra o texto lido quando não detecta o nome
                         if not nome_favorecido:
+                            with st.expander(f"Texto lido na página {i+1} (não detectado)"):
+                                st.text(pagina_texto)
                             nome_favorecido = f"FAVORECIDO_NAO_DETECTADO_PAG_{i+1}"
                         
                         if nome_favorecido in nomes_contagem:
