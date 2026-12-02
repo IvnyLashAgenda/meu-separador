@@ -123,22 +123,40 @@ def buscar_nome_bb(texto):
     return None
 
 
+def buscar_nome_cliente(texto):
+    """Último recurso: lê o campo 'CLIENTE:' (usa o último, que é o favorecido)."""
+    if not texto:
+        return None
+    # nome na mesma linha: "CLIENTE: FULANO"
+    achados = re.findall(r"cliente\s*:[ \t]*([^\n]+)", texto, re.IGNORECASE)
+    nomes = [n for n in (_limpar_nome_bb(a) for a in achados) if n]
+    # nome na linha de baixo: "CLIENTE:" e depois "FULANO"
+    if not nomes:
+        achados = re.findall(r"cliente\s*:?\s*\n\s*([^\n]+)", texto, re.IGNORECASE)
+        nomes = [n for n in (_limpar_nome_bb(a) for a in achados) if n]
+    return nomes[-1] if nomes else None
+
+
 def buscar_nome_universal(texto):
     if not texto:
         return None
     # normaliza espaços para reconhecer "BANCO  DO  BRASIL" mesmo com layout largo
     cabecalho = re.sub(r"\s+", " ", texto.lower())[:500]
 
-    # Bradesco: usa exatamente a função original
+    # Bradesco: usa a função original (e o CLIENTE só se ela não achar nada)
     if "bradesco" in cabecalho:
-        return buscar_nome_no_texto(texto)
+        return buscar_nome_no_texto(texto) or buscar_nome_cliente(texto)
 
-    # Banco do Brasil: usa a função nova, com a original como reserva
+    # Banco do Brasil
     if "banco do brasil" in cabecalho or "bb.com.br" in cabecalho:
-        return buscar_nome_bb(texto) or buscar_nome_no_texto(texto)
+        return (buscar_nome_bb(texto)
+                or buscar_nome_no_texto(texto)
+                or buscar_nome_cliente(texto))
 
-    # Banco não identificado: tenta a original e, se falhar, a do BB
-    return buscar_nome_no_texto(texto) or buscar_nome_bb(texto)
+    # Banco não identificado
+    return (buscar_nome_no_texto(texto)
+            or buscar_nome_bb(texto)
+            or buscar_nome_cliente(texto))
 
 
 # --- BARRA LATERAL NATIVA DE NAVEGAÇÃO ---
@@ -150,7 +168,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 5.9 • Diagnóstico")
+    st.caption("Versão 6.0 • Cliente")
 
 # --- CONTEÚDO DINÂMICO ---
 
