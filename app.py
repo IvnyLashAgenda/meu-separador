@@ -7,6 +7,7 @@ import os
 import datetime
 import pandas as pd
 import zipfile
+import unicodedata
 
 # Configuração estável do painel principal
 st.set_page_config(page_title="Sistema Pro - Licitações", layout="wide")
@@ -134,12 +135,19 @@ def buscar_nome_cliente(texto):
     if not nomes:
         achados = re.findall(r"cliente\s*:?\s*\n\s*([^\n]+)", texto, re.IGNORECASE)
         nomes = [n for n in (_limpar_nome_bb(a) for a in achados) if n]
+    # letras separadas por espaço: "C L I E N T E :"
+    if not nomes:
+        achados = re.findall(r"c\s*l\s*i\s*e\s*n\s*t\s*e\s*:[ \t]*([^\n]+)", texto, re.IGNORECASE)
+        nomes = [n for n in (_limpar_nome_bb(a) for a in achados) if n]
     return nomes[-1] if nomes else None
 
 
 def buscar_nome_universal(texto):
     if not texto:
         return None
+    # limpa caracteres estranhos de PDF (espaço especial, ':' largo, caracteres invisíveis)
+    texto = unicodedata.normalize("NFKC", texto)
+    texto = re.sub(r"[\u200b\u200c\u200d\ufeff\u00ad]", "", texto)
     # normaliza espaços para reconhecer "BANCO  DO  BRASIL" mesmo com layout largo
     cabecalho = re.sub(r"\s+", " ", texto.lower())[:500]
 
@@ -168,7 +176,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 6.0 • Cliente")
+    st.caption("Versão 6.1 • Cliente")
 
 # --- CONTEÚDO DINÂMICO ---
 
