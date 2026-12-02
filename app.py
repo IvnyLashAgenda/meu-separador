@@ -70,11 +70,12 @@ def buscar_nome_no_texto(texto):
 
 # --- NOVAS FUNÇÕES PARA O BANCO DO BRASIL ---
 def _limpar_nome_bb(nome):
-    # corta quando começa outro campo ou quando há 2+ espaços (colunas)
+    # corta quando começa outro campo ou quando há um grande vão (colunas do layout)
     nome = re.split(
-        r'\s{2,}|\b(?:CPF|CNPJ|AGÊNCIA|AGENCIA|CONTA|BANCO|VALOR|DATA|CHAVE|INSTITUIÇÃO)\b',
+        r'\s{4,}|\b(?:CPF|CNPJ|AGÊNCIA|AGENCIA|CONTA|BANCO|VALOR|DATA|CHAVE|INSTITUIÇÃO)\b',
         nome, flags=re.IGNORECASE
     )[0]
+    nome = re.sub(r'\s+', ' ', nome)  # espaços duplos viram simples
     nome = re.sub(r'[\\/*?:"<>|]', "", nome).strip(" :-")
     return nome[:50].strip().upper() if len(nome) > 2 else None
 
@@ -83,6 +84,16 @@ def buscar_nome_bb(texto):
     if not texto:
         return None
 
+    # 0) Transferência/poupança: "TRANSFERIDO PARA:" seguido de "CLIENTE: NOME"
+    m = re.search(
+        r"transferido\s+para\s*:?[\s\S]{0,500}?\bcliente[ \t]*:[ \t]*([^\n]+)",
+        texto, re.IGNORECASE
+    )
+    if m:
+        nome = _limpar_nome_bb(m.group(1))
+        if nome:
+            return nome
+
     # 1) Rótulo direto "Nome do favorecido"
     m = re.search(r"Nome\s+do\s+favorecido[ \t]*:?[ \t]*([^\n]+)", texto, re.IGNORECASE)
     if m:
@@ -90,20 +101,20 @@ def buscar_nome_bb(texto):
         if nome:
             return nome
 
-    # 2) "Nome:" que aparece depois do cabeçalho Favorecido/Recebedor/Beneficiário
+    # 2) "Nome:" ou "Cliente:" que aparece depois do cabeçalho Favorecido/Recebedor/Beneficiário
     cabecalho = None
     for m in re.finditer(r"(favorecido|benefici[áa]rio|recebedor|destinat[áa]rio)",
                          texto, re.IGNORECASE):
         cabecalho = m
     if cabecalho:
-        m = re.search(r"Nome[ \t]*:?[ \t]*([^\n]+)", texto[cabecalho.end():], re.IGNORECASE)
+        m = re.search(r"\b(?:Nome|Cliente)[ \t]*:?[ \t]*([^\n]+)", texto[cabecalho.end():], re.IGNORECASE)
         if m:
             nome = _limpar_nome_bb(m.group(1))
             if nome:
                 return nome
 
-    # 3) Vários "Nome:" na página: o primeiro é o pagador, o último é o favorecido
-    nomes = re.findall(r"\bNome[ \t]*:[ \t]*([^\n]+)", texto, re.IGNORECASE)
+    # 3) Vários "Nome:"/"Cliente:" na página: o primeiro é o pagador, o último é o favorecido
+    nomes = re.findall(r"\b(?:Nome|Cliente)[ \t]*:[ \t]*([^\n]+)", texto, re.IGNORECASE)
     if len(nomes) >= 2:
         return _limpar_nome_bb(nomes[-1])
     if len(nomes) == 1:
@@ -115,7 +126,8 @@ def buscar_nome_bb(texto):
 def buscar_nome_universal(texto):
     if not texto:
         return None
-    cabecalho = texto[:400].lower()
+    # normaliza espaços para reconhecer "BANCO  DO  BRASIL" mesmo com layout largo
+    cabecalho = re.sub(r"\s+", " ", texto.lower())[:500]
 
     # Bradesco: usa exatamente a função original
     if "bradesco" in cabecalho:
