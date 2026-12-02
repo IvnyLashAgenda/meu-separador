@@ -167,6 +167,60 @@ def buscar_nome_universal(texto):
             or buscar_nome_cliente(texto))
 
 
+# --- LEITURA POR OCR (para páginas que são imagem) ---
+_MOTOR_RAPIDOCR = None
+
+def ler_pagina_com_ocr(pagina_plumber):
+    """Lê a página como imagem (OCR). Retorna (texto, status)."""
+    global _MOTOR_RAPIDOCR
+    try:
+        imagem = pagina_plumber.to_image(resolution=200).original.convert("RGB")
+    except Exception:
+        return "", "erro"
+
+    # 1) RapidOCR (instala só com pip: pip install rapidocr-onnxruntime)
+    try:
+        import numpy as np
+        from rapidocr_onnxruntime import RapidOCR
+        if _MOTOR_RAPIDOCR is None:
+            _MOTOR_RAPIDOCR = RapidOCR()
+        resultado, _ = _MOTOR_RAPIDOCR(np.array(imagem))
+        if resultado:
+            itens = sorted(resultado, key=lambda r: (r[0][0][1], r[0][0][0]))
+            linhas, atual, y_ref = [], [], None
+            for caixa, texto, _conf in itens:
+                y = caixa[0][1]
+                altura = max(abs(caixa[2][1] - caixa[0][1]), 1)
+                if y_ref is None or abs(y - y_ref) <= altura * 0.6:
+                    atual.append((caixa[0][0], texto))
+                    if y_ref is None:
+                        y_ref = y
+                else:
+                    linhas.append(atual)
+                    atual = [(caixa[0][0], texto)]
+                    y_ref = y
+            if atual:
+                linhas.append(atual)
+            texto_final = "\n".join("  ".join(t for _, t in sorted(l)) for l in linhas)
+            if texto_final.strip():
+                return texto_final, "ok"
+    except Exception:
+        pass
+
+    # 2) Tesseract (precisa do programa Tesseract instalado + pip install pytesseract)
+    try:
+        import pytesseract
+        try:
+            texto = pytesseract.image_to_string(imagem, lang="por")
+        except Exception:
+            texto = pytesseract.image_to_string(imagem)
+        if texto.strip():
+            return texto, "ok"
+        return "", "vazio"
+    except Exception:
+        return "", "indisponivel"
+
+
 # --- BARRA LATERAL NATIVA DE NAVEGAÇÃO ---
 with st.sidebar:
     st.title("💼 Sistema Pro")
@@ -176,7 +230,7 @@ with st.sidebar:
         ["Separador de Comprovantes", "Controle de Certidões", "Cidades Ganhas (Contratos)"]
     )
     st.write("---")
-    st.caption("Versão 6.1 • Cliente")
+    st.caption("Versão 6.2 • OCR")
 
 # --- CONTEÚDO DINÂMICO ---
 
@@ -193,6 +247,7 @@ if opcao_menu == "Separador de Comprovantes":
             zip_buffer = io.BytesIO()
             nomes_contagem = {}
             falhas = []
+            paginas_ocr = []
             
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
                 with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf_leitor_texto:
@@ -222,9 +277,19 @@ if opcao_menu == "Separador de Comprovantes":
                             except:
                                 pass
                         
+                        # ÚLTIMO RECURSO: página que é imagem -> lê por OCR
+                        status_ocr = ""
+                        if not nome_favorecido:
+                            texto_ocr, status_ocr = ler_pagina_com_ocr(pagina_plumber)
+                            if texto_ocr.strip():
+                                nome_favorecido = buscar_nome_universal(texto_ocr)
+                                pagina_texto = pagina_texto + "\n--- TEXTO LIDO POR OCR ---\n" + texto_ocr
+                                if nome_favorecido:
+                                    paginas_ocr.append(i + 1)
+                        
                         # DEPURAÇÃO: guarda o texto lido das páginas não detectadas
                         if not nome_favorecido:
-                            falhas.append((i + 1, pagina_texto, len(pagina_plumber.images), len(pagina_plumber.chars)))
+                            falhas.append((i + 1, pagina_texto, len(pagina_plumber.images), len(pagina_plumber.chars), status_ocr))
                             nome_favorecido = f"FAVORECIDO_NAO_DETECTADO_PAG_{i+1}"
                         
                         if nome_favorecido in nomes_contagem:
@@ -247,6 +312,7 @@ if opcao_menu == "Separador de Comprovantes":
             # guarda o resultado para continuar na tela depois do download
             st.session_state.resultado_zip = zip_buffer.getvalue()
             st.session_state.falhas = falhas
+            st.session_state.paginas_ocr = paginas_ocr
 
     # RESULTADO (fica visível mesmo depois de clicar em baixar)
     if st.session_state.get("resultado_zip"):
@@ -258,17 +324,30 @@ if opcao_menu == "Separador de Comprovantes":
             mime="application/zip"
         )
         
+        paginas_ocr_salvas = st.session_state.get("paginas_ocr", [])
+        if paginas_ocr_salvas:
+            st.info(
+                f"🔎 {len(paginas_ocr_salvas)} página(s) eram imagem e foram lidas por OCR "
+                f"(páginas: {', '.join(map(str, paginas_ocr_salvas))}). Confira se os nomes saíram corretos."
+            )
+        
         falhas_salvas = st.session_state.get("falhas", [])
         if falhas_salvas:
             st.warning(
                 f"⚠️ {len(falhas_salvas)} página(s) sem nome detectado. "
                 "Abra cada uma abaixo e copie o texto para ajustar o sistema."
             )
-            for pag, txt, n_img, n_chars in falhas_salvas:
+            for pag, txt, n_img, n_chars, status_ocr in falhas_salvas:
                 with st.expander(f"Texto lido na página {pag}"):
                     st.write(f"Caracteres de texto na página: **{n_chars}** | Imagens na página: **{n_img}**")
-                    if n_chars == 0:
-                        st.error("Esta página NÃO tem texto: é uma imagem. Seria preciso OCR.")
+                    if n_chars == 0 and status_ocr == "indisponivel":
+                        st.error(
+                            "Esta página é uma IMAGEM (sem texto) e o OCR não está instalado. "
+                            "No terminal, rode: pip install rapidocr-onnxruntime  "
+                            "e reinicie o app."
+                        )
+                    elif n_chars == 0:
+                        st.error("Esta página é uma imagem e o OCR não conseguiu achar o nome (veja o texto lido abaixo).")
                     if txt.strip():
                         st.code(txt, language=None)
                         st.caption("Texto bruto (repr), para ver caracteres escondidos:")
