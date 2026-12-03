@@ -1,4 +1,6 @@
 streamlit
-pdfplumber
-pypdf
 pandas
+numpy
+pypdf
+pdfplumber
+rapidocr-onnxruntime
