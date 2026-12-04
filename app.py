@@ -9,6 +9,7 @@ import pandas as pd
 import pdfplumber
 import streamlit as st
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DictionaryObject, NameObject
 
 st.set_page_config(page_title="Meu Separador", page_icon="📄", layout="wide")
 
@@ -56,6 +57,10 @@ ROTULOS = [
     "recebedor",
     "destinatário",
     "destinatario",
+    # NOVO: comprovante de crédito em conta salário (Bradesco Multipag)
+    "funcionário",
+    "funcionario",
+    "colaborador",
 ]
 
 PALAVRAS_DE_CORTE = r"\b(CPF|CNPJ|AG[ÊE]NCIA|BANCO|CONTA|CHAVE|DOCUMENTO|VALOR|DATA)\b"
@@ -79,7 +84,7 @@ PADRAO_NOME = re.compile(
 def buscar_nome_universal(texto):
     linhas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
 
-    # 1) rótulos explícitos (Favorecido, Beneficiário, Recebedor...)
+    # 1) rótulos explícitos (Favorecido, Beneficiário, Funcionário, Recebedor...)
     for idx, linha in enumerate(linhas):
         baixo = linha.lower()
         for rotulo in ROTULOS:
@@ -115,6 +120,47 @@ def buscar_nome_universal(texto):
         return nomes[-1]
 
     return ""
+
+
+# ---------------------------------------------------------------
+# GERAR O PDF DE UMA PÁGINA (leve)
+# ---------------------------------------------------------------
+def pdf_de_uma_pagina(leitor, indice):
+    """Gera o PDF de UMA página levando só os recursos que ela usa.
+
+    Alguns PDFs (como o do Bradesco Multipag com centenas de comprovantes) têm
+    todas as páginas apontando para uma lista com TODOS os modelos. Copiar a
+    página do jeito normal leva tudo junto: ~13 MB por página, o que enche a
+    memória e faz o ZIP não ser salvo completo. Aqui mantemos só o que a
+    página realmente desenha (~25 KB por página).
+    """
+    pagina = leitor.pages[indice]
+    try:
+        recursos = pagina["/Resources"]
+        xobjs = recursos.get("/XObject")
+        if xobjs is not None and len(xobjs) > 5:
+            conteudo = pagina.get_contents().get_data()
+            usados = {
+                "/" + n.decode("latin-1")
+                for n in re.findall(rb"/([^\s/\[\]()<>]+)\s+Do\b", conteudo)
+            }
+            enxuto = DictionaryObject()
+            for nome in xobjs.keys():
+                if nome in usados:
+                    enxuto[NameObject(nome)] = xobjs.raw_get(nome)
+            novos = DictionaryObject()
+            for chave in recursos.keys():
+                novos[NameObject(chave)] = recursos.raw_get(chave)
+            novos[NameObject("/XObject")] = enxuto
+            pagina[NameObject("/Resources")] = novos
+    except Exception:
+        pass  # se der qualquer problema, segue do jeito antigo
+
+    escritor = PdfWriter()
+    escritor.add_page(pagina)
+    buf = io.BytesIO()
+    escritor.write(buf)
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------
@@ -243,14 +289,15 @@ if opcao_menu == "Separador de Comprovantes":
                         nomes_contagem[nome_favorecido] = 1
                         nome_arquivo = f"{nome_favorecido}.pdf"
 
-                    escritor = PdfWriter()
-                    escritor.add_page(pdf_recortador.pages[i])
+                    # PDF leve de uma página (corrige PDFs de 13 MB por página)
+                    zip_file.writestr(nome_arquivo, pdf_de_uma_pagina(pdf_recortador, i))
 
-                    pdf_pagina_buffer = io.BytesIO()
-                    escritor.write(pdf_pagina_buffer)
-                    pdf_pagina_buffer.seek(0)
+                    # libera memória das páginas já processadas
+                    try:
+                        pagina_plumber.flush_cache()
+                    except Exception:
+                        pass
 
-                    zip_file.writestr(nome_arquivo, pdf_pagina_buffer.read())
                     barra_progresso.progress((i + 1) / total_paginas)
 
         # guarda o resultado para continuar na tela depois do download
